@@ -395,13 +395,15 @@ check("首頁聲明貼底絕對定位", /\.home-credit\s*\{[^}]*position:\s*abso
 check("首頁資產路徑解析", /function assetUrl\(/.test(app) && /assetUrl\("assets\/rachaels-music-logo\.png"\)/.test(app));
 check("首頁BGM不在play後load", /勿在 play\(\) 之後再 load\(\)/.test(app) && !(/startHomeBgm\(\)[\s\S]{0,200}homeBgmAudio\.load\(\)/.test(app)));
 check("首頁無開啟音樂按鈕", !/btnHomeMusic/.test(html) && !/開啟音樂/.test(html) && !/home-music-btn/.test(css));
-check("練習頁 flow-layer.app", /\.flow-layer\.app\s*\{[^}]*position:\s*relative/.test(css.replace(/\s+/g, " ")) && /\.flow-layer\.app\.is-active/.test(css));
+check("非首頁層為文件流", /\.flow-layer:not\(\[data-layer="home"\]\)\s*\{[^}]*position:\s*relative/.test(css.replace(/\s+/g, " ")) && /\.flow-layer\.app\.is-active/.test(css));
+check("面板不以 100vh 裁切", !/max-height:\s*calc\(100vh/.test(css));
 check("首頁點擊進入閘門", /id="homeGate"/.test(html) && /點擊進入/.test(html) && /homeGateBlink/.test(css) && /passHomeGate/.test(app));
 check("首頁聲明開頁淡入", /\.home-credit\s*\{[^}]*animation:\s*homeFade/.test(css.replace(/\s+/g, " ")));
 check("首頁聲明字級縮小3px", /\.home-credit\s*\{[^}]*font-size:\s*clamp\(calc\(0\.68rem - 3px\)/.test(css.replace(/\s+/g, " ")));
 check("行動版面斷點", /@media \(max-width:\s*900px\)/.test(css) && /@media \(max-width:\s*640px\)/.test(css) && /@media \(max-width:\s*380px\)/.test(css));
 check("viewport-fit cover", /viewport-fit=cover/.test(html));
-check("禁手機縮放", /maximum-scale=1/.test(html) && /minimum-scale=1/.test(html) && /user-scalable=no/.test(html) && /lockViewportZoom/.test(app) && /gesturestart/.test(app));
+check("禁手機縮放（僅 meta＋touch-action）", /user-scalable=no/.test(html) && /touch-action:\s*manipulation/.test(css));
+check("不在 JS 攔截觸控手勢", !/gesturestart/.test(app) && !/addEventListener\(\s*"touch(move|end)"/.test(app));
 check("單一米色背景", /background:\s*#f0e2d0/.test(css) && !/home-bg\.png/.test(css) && !/radial-gradient/.test(css.match(/\.atmosphere\s*\{[^}]*\}/)?.[0] || ""));
 check("樣式快取版本", /styles\.css\?v=/.test(html));
 check("導覽上下一行間距", /\.flow-back\s*\{[^}]*margin-top:\s*1em/.test(css.replace(/\s+/g, " ")) && /\.flow-back\s*\{[^}]*margin-bottom:\s*1em/.test(css.replace(/\s+/g, " ")) && /\.basics-nav\s*\{[^}]*margin-top:\s*1em/.test(css.replace(/\s+/g, " ")) && /\.basics-nav\s*\{[^}]*margin-bottom:\s*1em/.test(css.replace(/\s+/g, " ")));
@@ -535,13 +537,22 @@ check(
   /\.flow-layer\[hidden\]\s*\{[^}]*display:\s*none\s*!important/.test(css.replace(/\s+/g, " "))
 );
 check(
-  "挑戰與練習同為文件流捲動",
-  /data-flow="challenge"/.test(css) &&
-    /body\[data-flow="challenge"\]/.test(css) &&
-    /\.flow-layer\.app\s*\{[^}]*overflow:\s*visible/.test(css.replace(/\s+/g, " "))
+  "ScrollPolicy 依 html[data-scroll] 鎖定／捲動，不依賴 :has",
+  /html\[data-scroll="locked"\]/.test(css) && /html\[data-scroll="document"\]/.test(css) && !/html:has\(/.test(css)
+);
+check(
+  "document 模式 body 不成捲動容器（避免吃掉滾輪／觸控）",
+  /html\[data-scroll="document"\] body\s*\{[^}]*overflow:\s*visible/.test(css.replace(/\s+/g, " ")) &&
+    !/^body\s*\{[^}]*overflow-x:\s*hidden/m.test(css)
 );
 check("ScrollPolicy 註記", /ScrollPolicy\s*\/\s*Flow/.test(css));
 check("載入 Flow", !!AppFlow && typeof AppFlow.create === "function");
+check(
+  "ScrollPolicy：home locked，其餘 document",
+  typeof AppFlow.scrollModeOf === "function" &&
+    AppFlow.scrollModeOf("home") === "locked" &&
+    ["menu", "instruments", "basics", "practice", "challenge"].every((n) => AppFlow.scrollModeOf(n) === "document")
+);
 check("index 載入 flow.js", /flow\.js/.test(html));
 check("CONTEXT 有 Flow", /## Flow/.test(fs.readFileSync(path.join(root, "CONTEXT.md"), "utf8")));
 check("app 使用 Flow.go", /appFlow\.go|showLayer\(/.test(app) && /AppFlow\.create/.test(app));
@@ -576,7 +587,7 @@ check(
   layers.home.hidden = false;
   layers.home.classList.add("is-active");
 
-  const log = { halt: 0, fade: 0, pause: 0, prepHome: 0, enterHome: 0, scroll: 0, attrs: [] };
+  const log = { halt: 0, fade: 0, pause: 0, prepHome: 0, enterHome: 0, scroll: 0, attrs: [], modes: [] };
   const queue = [];
   const flow = AppFlow.create({
     initialLayer: "home",
@@ -587,6 +598,7 @@ check(
     },
     getLayer: (n) => layers[n] || null,
     setFlowAttr: (n) => log.attrs.push(n),
+    setScrollMode: (m) => log.modes.push(m),
     syncState: () => {},
     haltPracticeAudio: () => {
       log.halt += 1;
@@ -618,6 +630,10 @@ check(
   step("menu");
   check("Flow home→menu fade", log.fade === 1 && log.halt === 0 && log.scroll === 0);
   check("Flow setFlowAttr menu", log.attrs[log.attrs.length - 1] === "menu");
+  check("ScrollPolicy →menu 寫入 document", log.modes[log.modes.length - 1] === "document");
+  step("instruments");
+  check("ScrollPolicy →instruments 寫入 document", log.modes[log.modes.length - 1] === "document");
+  step("menu");
 
   step("practice");
   check("Flow →practice halt+scroll", log.halt === 1 && log.scroll === 1);
@@ -639,6 +655,7 @@ check(
   step("home");
   check("Flow →home enter adapters", log.prepHome === 1 && log.enterHome === 1);
   check("Flow →home 不 scroll", log.scroll === 2);
+  check("ScrollPolicy →home 寫入 locked", log.modes[log.modes.length - 1] === "locked");
 })();
 check("練習發聲不 await 後才 tick", /els\.btnPlay\.textContent = "暫停";\s*\/\/[^\n]*\s*tick\(\);/.test(app) || /暫停";\s*\/\/ 必須在使用者手勢[\s\S]*?tick\(\);/.test(app));
 check("首頁BGM不預建WebAudio", /首頁 BGM 只用 HTMLAudio|勿在此建立 Web Audio/.test(app));

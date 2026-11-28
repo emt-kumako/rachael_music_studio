@@ -8,9 +8,19 @@ window.Flow = (function () {
   const APP_DOC_LAYERS = Object.freeze(["practice", "challenge"]);
 
   /**
+   * ScrollPolicy：只有首頁鎖定單視窗；其餘層一律文件流，內容超出即整頁捲動。
+   * @param {string} name
+   * @returns {"locked" | "document"}
+   */
+  function scrollModeOf(name) {
+    return name === "home" ? "locked" : "document";
+  }
+
+  /**
    * @param {{
    *   getLayer: (name: string) => { classList: DOMTokenList, hidden: boolean } | null,
    *   setFlowAttr: (name: string) => void,
+   *   setScrollMode?: (mode: "locked" | "document") => void,
    *   syncState: (s: { layer: string, busy: boolean }) => void,
    *   haltPracticeAudio: () => void,
    *   fadeHomeBgm: () => void,
@@ -82,6 +92,7 @@ window.Flow = (function () {
           busy = false;
           adapters.syncState({ layer: name, busy: false });
           adapters.setFlowAttr(name);
+          if (adapters.setScrollMode) adapters.setScrollMode(scrollModeOf(name));
           if (enteringHome) adapters.onEnterHome();
           if (needsDocScroll(name)) adapters.scrollDocumentTop();
           resolve();
@@ -92,5 +103,5 @@ window.Flow = (function () {
     return { go };
   }
 
-  return { create, APP_DOC_LAYERS };
+  return { create, scrollModeOf, APP_DOC_LAYERS };
 })();

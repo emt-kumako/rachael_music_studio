@@ -1371,6 +1371,9 @@
     setFlowAttr: (name) => {
       document.body.dataset.flow = name;
     },
+    setScrollMode: (mode) => {
+      document.documentElement.dataset.scroll = mode;
+    },
     syncState: ({ layer, busy }) => {
       state.flowLayer = layer;
       state.flowBusy = busy;
@@ -1537,33 +1540,7 @@
   }
 
   /** —— Boot —— */
-  // iOS Safari 常忽略 viewport user-scalable；手勢再擋一層
-  function lockViewportZoom() {
-    const block = (ev) => {
-      if (ev.cancelable) ev.preventDefault();
-    };
-    ["gesturestart", "gesturechange", "gestureend"].forEach((type) => {
-      document.addEventListener(type, block, { passive: false });
-    });
-    document.addEventListener(
-      "touchmove",
-      (ev) => {
-        if (ev.touches && ev.touches.length > 1 && ev.cancelable) ev.preventDefault();
-      },
-      { passive: false }
-    );
-    let lastTouchEnd = 0;
-    document.addEventListener(
-      "touchend",
-      (ev) => {
-        const now = Date.now();
-        if (now - lastTouchEnd <= 320 && ev.cancelable) ev.preventDefault();
-        lastTouchEnd = now;
-      },
-      { passive: false }
-    );
-  }
-  lockViewportZoom();
+  // 防雙擊放大只靠 CSS touch-action: manipulation；不在 JS 攔截觸控（Android 會吃掉連點與捲動）
 
   state.noteMode = noteModeFromUi();
   populateInstruments();
@@ -1574,6 +1551,7 @@
   updateTempoLabel();
   updateTunerLabel();
   document.body.dataset.flow = "home";
+  document.documentElement.dataset.scroll = AppFlow.scrollModeOf("home");
 
   // 首頁 Logo 路徑與 BGM 同樣以頁面為基準解析（GitHub Pages 子路徑較穩）
   const homeLogoEl = document.getElementById("homeLogo");

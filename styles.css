@@ -35,9 +35,11 @@ body {
   min-height: 100%;
   min-height: 100dvh;
   max-width: 100%;
-  overflow-x: hidden;
-  overscroll-behavior-x: none;
   touch-action: manipulation;
+}
+
+html {
+  overflow-x: hidden;
 }
 
 body {
@@ -48,31 +50,29 @@ body {
 }
 
 /* —— ScrollPolicy / Flow ——
- * body[data-flow] 由 Flow.go 寫入。
- * home/menu/instruments/basics：鎖定單視窗，禁止整頁捲動
- * practice/challenge：整頁文件流捲動（勿再做層內 nested scroll）
+ * html[data-scroll] 由 Flow.go（setScrollMode）寫入。
+ * locked：只有首頁，鎖定單視窗。
+ * document：其餘所有層，整頁文件流，內容超出就自然捲動（勿做層內 nested scroll）。
+ * 寫在 html 上，不依賴 :has()（舊 Android WebView 支援不一）。
  */
-html:has(body[data-flow="home"]),
-html:has(body[data-flow="menu"]),
-html:has(body[data-flow="instruments"]),
-html:has(body[data-flow="basics"]),
-body[data-flow="home"],
-body[data-flow="menu"],
-body[data-flow="instruments"],
-body[data-flow="basics"] {
+html[data-scroll="locked"],
+html[data-scroll="locked"] body {
   height: 100%;
   overflow: hidden;
   overscroll-behavior: none;
 }
 
-html:has(body[data-flow="practice"]),
-html:has(body[data-flow="challenge"]),
-body[data-flow="practice"],
-body[data-flow="challenge"] {
+/* 只讓 viewport（html）捲；body 不可成為捲動容器，否則 body 吃掉滾輪／觸控且無法 chain 回整頁 */
+html[data-scroll="document"] {
   height: auto;
   overflow-x: hidden;
   overflow-y: auto;
-  overscroll-behavior-y: contain;
+}
+
+html[data-scroll="document"] body {
+  height: auto;
+  overflow: visible;
+  overscroll-behavior: auto;
 }
 
 .atmosphere {
@@ -146,18 +146,37 @@ body[data-flow="challenge"] {
   align-items: center;
 }
 
-/* 練習／挑戰：取消全螢幕 fixed 置中，改為可捲動文件流 */
-.flow-layer.app {
+/* document 模式各層：取消全螢幕 fixed，改為文件流；內容短時置中，超出則整頁捲動 */
+.flow-layer:not([data-layer="home"]) {
   position: relative;
-  display: block;
   inset: auto;
   min-height: 100vh;
+  min-height: 100dvh;
+  width: 100%;
+  overflow: visible;
+  overscroll-behavior: auto;
+}
+
+.flow-layer:not([data-layer="home"]).is-active {
+  /* 去掉 transform，避免建立 containing block 干擾捲動／點擊 */
+  transform: none;
+}
+
+/* 轉場中離場層浮起，不與進場層在文件流中上下堆疊 */
+.flow-layer:not([data-layer="home"]).is-leaving {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}
+
+/* 練習／挑戰：內容靠上、限寬 */
+.flow-layer.app {
+  display: block;
   width: min(920px, calc(100% - 2rem));
   max-width: 100%;
   margin: 0 auto;
   align-items: stretch;
   justify-content: flex-start;
-  /* 只讓 window/body 捲，避免層內 overflow 與整頁搶手勢而「卡住」 */
   overflow: visible;
   overscroll-behavior-x: none;
   box-sizing: border-box;
@@ -170,7 +189,6 @@ body[data-flow="challenge"] {
 }
 
 .flow-layer.app.is-active {
-  /* 去掉 transform，避免建立 containing block 干擾捲動／點擊 */
   transform: none;
 }
 
@@ -191,9 +209,7 @@ body[data-flow="challenge"] {
 .menu-panel,
 .pick-panel {
   width: min(36rem, 100%);
-  max-height: calc(100vh - 2.5rem);
   max-width: 100%;
-  overflow: hidden;
   text-align: center;
   box-sizing: border-box;
 }
@@ -661,8 +677,6 @@ body[data-flow="challenge"] {
 
 .basics-panel {
   width: min(42rem, 100%);
-  max-height: calc(100vh - 2rem);
-  overflow: hidden;
   display: flex;
   flex-direction: column;
   align-items: stretch;

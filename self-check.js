@@ -15,6 +15,9 @@ const chartsSrc = fs.readFileSync(path.join(root, "fingering-charts.js"), "utf8"
 const shellSrc = fs.readFileSync(path.join(root, "challenge-shell.js"), "utf8");
 const flowSrc = fs.readFileSync(path.join(root, "flow.js"), "utf8");
 const uiSoundsSrc = fs.readFileSync(path.join(root, "ui-sounds.js"), "utf8");
+const audioEngineSrc = fs.existsSync(path.join(root, "audio-engine.js"))
+  ? fs.readFileSync(path.join(root, "audio-engine.js"), "utf8")
+  : "";
 const sandbox = { window: {}, console };
 vm.runInNewContext(instrumentsSrc, sandbox);
 vm.runInNewContext(timingSrc, sandbox);
@@ -23,6 +26,7 @@ vm.runInNewContext(chartsSrc, sandbox);
 vm.runInNewContext(shellSrc, sandbox);
 vm.runInNewContext(flowSrc, sandbox);
 vm.runInNewContext(uiSoundsSrc, sandbox);
+vm.runInNewContext(audioEngineSrc, sandbox);
 const Band = sandbox.window.BandInstruments;
 const Timing = sandbox.window.PracticeTiming;
 const Challenge = sandbox.window.FingeringChallenge;
@@ -30,6 +34,7 @@ const Charts = sandbox.window.FingeringCharts;
 const Shell = sandbox.window.ChallengeShell;
 const AppFlow = sandbox.window.Flow;
 const UiSounds = sandbox.window.UiSounds;
+const AudioEngine = sandbox.window.AudioEngine;
 
 let passed = 0;
 let failed = 0;
@@ -528,6 +533,8 @@ check("豎笛/小號中文名", Band.getById("clarinet").nameZh === "豎笛" && 
 check("頁面語言 zh-Hant", /lang="zh-Hant"/.test(html));
 check("節拍器強弱拍頻率", /accent \? 1600 : 900/.test(app) || /1600/.test(app) && /900/.test(app));
 check("音訊手勢同步解鎖", /function ensureAudioSync/.test(app) && /ensureAudioSync\(\)/.test(app));
+check("app 音訊委派 AudioEngine", /AudioEngineMod\.create\(/.test(app) && /audioEngine\.unlock\(\)/.test(app) && !/new AC\(\)[\s\S]*createGain\(\)[\s\S]*masterGain\.connect/.test(app));
+check("index 先載 audio-engine 再載 app", /audio-engine\.js[\s\S]*app\.js/.test(html));
 check("速度晶片含中英同字體", /tempo-chip-name/.test(app) && /tempo-chip-name/.test(css));
 check("速度手機上3下2置中", /\.tempo-chip:nth-child\(4\)/.test(css) && /grid-column:\s*2\s*\/\s*4/.test(css.replace(/\s+/g, " ")) && /\.tempo-chip:nth-child\(5\)/.test(css));
 check("選樂器後捲至練習頁頂", /scrollDocumentTop/.test(app) && /AppFlow\.create|Flow\.create/.test(app));
@@ -676,6 +683,114 @@ check("planSession 對齊 sequence+plan", (() => {
   return s.sequence.length === 26 && s.beatPlan.length === 26 && s.beatPlan[12] === 4;
 })());
 
-console.log("");
-console.log(`自檢完成：${passed} 通過，${failed} 失敗`);
-if (failed) process.exitCode = 1;
+// —— AudioEngine（假 AudioContext／事件目標） ——
+function fakeTarget() {
+  const handlers = {};
+  return {
+    addEventListener: (type, fn) => {
+      (handlers[type] = handlers[type] || []).push(fn);
+    },
+    fire: (type, ev = {}) => (handlers[type] || []).forEach((fn) => fn(ev)),
+  };
+}
+
+/** resumePlan：每次 resume() 依序取 "ok" / "fail"，用完則 ok */
+function fakeContext(resumePlan = []) {
+  const ctx = {
+    state: "suspended",
+    sampleRate: 44100,
+    currentTime: 0,
+    destination: { kind: "destination" },
+    resumeCalls: 0,
+    sourcesStarted: 0,
+    gains: [],
+    resume() {
+      ctx.resumeCalls += 1;
+      const r = resumePlan.shift() || "ok";
+      if (r === "ok") {
+        ctx.state = "running";
+        return Promise.resolve();
+      }
+      return Promise.reject(new Error("NotAllowedError"));
+    },
+    createGain() {
+      const g = { gain: { value: 1 }, connectedTo: null, connect: (n) => (g.connectedTo = n) };
+      ctx.gains.push(g);
+      return g;
+    },
+    createBuffer: (ch, len, rate) => ({ ch, len, rate }),
+    createBufferSource() {
+      const src = { buffer: null, connect: () => {}, start: () => (ctx.sourcesStarted += 1) };
+      return src;
+    },
+  };
+  return ctx;
+}
+
+const flush = () => new Promise((r) => setImmediate(r));
+
+async function audioEngineChecks() {
+  check("載入 AudioEngine", !!AudioEngine && typeof AudioEngine.create === "function");
+  if (!AudioEngine || typeof AudioEngine.create !== "function") return;
+
+  {
+    const target = fakeTarget();
+    const ctx = fakeContext(["fail", "ok"]);
+    const engine = AudioEngine.create({ createContext: () => ctx, target, getVolume: () => 0.5 });
+    check("AudioEngine 手勢前不建 context", ctx.resumeCalls === 0 && !engine.isUnlocked());
+    target.fire("pointerdown");
+    await flush();
+    check("AudioEngine 首次手勢嘗試 resume", ctx.resumeCalls === 1);
+    check("AudioEngine resume 失敗仍未解鎖", !engine.isUnlocked());
+    target.fire("pointerdown");
+    await flush();
+    check("AudioEngine 下一次手勢重試並解鎖", ctx.resumeCalls === 2 && engine.isUnlocked());
+    target.fire("pointerdown");
+    await flush();
+    check("AudioEngine running 後手勢不再 resume", ctx.resumeCalls === 2);
+    check("AudioEngine 解鎖時播靜音 buffer", ctx.sourcesStarted >= 1);
+  }
+
+  {
+    const target = fakeTarget();
+    const ctx = fakeContext();
+    const engine = AudioEngine.create({ createContext: () => ctx, target, getVolume: () => 0.5 });
+    target.fire("keydown");
+    await flush();
+    check("AudioEngine 鍵盤手勢也解鎖", engine.isUnlocked());
+    ctx.state = "suspended"; // 切到背景後被系統暫停
+    target.fire("pointerdown");
+    await flush();
+    check("AudioEngine 回前景後下一次手勢恢復", ctx.state === "running" && ctx.resumeCalls === 2);
+  }
+
+  {
+    const target = fakeTarget();
+    const ctx = fakeContext();
+    const engine = AudioEngine.create({ createContext: () => ctx, target, getVolume: () => 0.5 });
+    engine.unlock();
+    const out = engine.output();
+    check("AudioEngine output 共用同一 master", !!out && out === engine.output() && out.connectedTo === ctx.destination);
+    check("AudioEngine 初始音量取自 getVolume", out.gain.value === 0.5);
+    engine.setVolume(0.2);
+    check("AudioEngine setVolume 生效", engine.output().gain.value === 0.2);
+    check("AudioEngine context() 回傳同一 context", engine.context() === ctx);
+  }
+
+  {
+    const engine = AudioEngine.create({ createContext: () => null, target: fakeTarget(), getVolume: () => 1 });
+    let threw = false;
+    try {
+      engine.unlock();
+    } catch (_) {
+      threw = true;
+    }
+    check("AudioEngine 無 Web Audio 時不拋錯", !threw && engine.output() === null);
+  }
+}
+
+audioEngineChecks().then(() => {
+  console.log("");
+  console.log(`自檢完成：${passed} 通過，${failed} 失敗`);
+  if (failed) process.exitCode = 1;
+});

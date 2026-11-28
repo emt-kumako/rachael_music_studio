@@ -10,6 +10,7 @@
   const Shell = window.ChallengeShell;
   const AppFlow = window.Flow;
   const UiSounds = window.UiSounds;
+  const AudioEngineMod = window.AudioEngine;
   const A4_HZ = Band.A4_HZ;
 
   /** Assigned after adapters exist; ChallengeShell closes over this. */
@@ -110,7 +111,6 @@
     beatPlan: [],
     timerId: null,
     tunerOn: false,
-    audioUnlocked: false,
     noteMode: "scale", // scale | chromatic
     flowLayer: "home",
     flowBusy: false,
@@ -120,8 +120,17 @@
   const FLOW_TRANSITION_MS = 420;
 
   /** —— Audio —— */
+  /** 由 AudioEngine 提供；保留區域名稱供練習音／節拍器／調音使用 */
   let audioCtx = null;
   let masterGain = null;
+  const audioEngine = AudioEngineMod.create({
+    createContext: () => {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      return AC ? new AC() : null;
+    },
+    target: document,
+    getVolume: () => volumeLevel(),
+  });
   let practiceOsc = null;
   let practiceGain = null;
   let tunerOsc = null;
@@ -447,45 +456,18 @@
     return Number.isFinite(v) ? Math.max(0, Math.min(1, v / 100)) : 0.7;
   }
 
-  /** 必須在使用者手勢的同步階段呼叫，否則瀏覽器會拒絕發聲 */
+  /** 必須在使用者手勢的同步階段呼叫；解鎖與重試由 AudioEngine 負責 */
   function ensureAudioSync() {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) throw new Error("Web Audio API unavailable");
-    if (!audioCtx) {
-      audioCtx = new AC();
-      masterGain = audioCtx.createGain();
-      masterGain.gain.value = volumeLevel();
-      masterGain.connect(audioCtx.destination);
-    }
-    if (masterGain) masterGain.gain.value = volumeLevel();
-    if (audioCtx.state === "suspended") {
-      audioCtx.resume().catch(() => {});
-    }
+    audioEngine.unlock();
+    audioCtx = audioEngine.context();
+    masterGain = audioEngine.output();
+    if (!audioCtx) throw new Error("Web Audio API unavailable");
+    audioEngine.setVolume(volumeLevel());
     return audioCtx;
-  }
-
-  function unlockAudioBuffer(force = false) {
-    if (!audioCtx || !masterGain || (state.audioUnlocked && !force)) return;
-    try {
-      const buf = audioCtx.createBuffer(1, 1, audioCtx.sampleRate);
-      const src = audioCtx.createBufferSource();
-      src.buffer = buf;
-      src.connect(masterGain);
-      src.start(0);
-      state.audioUnlocked = true;
-    } catch (_) {}
   }
 
   async function ensureAudio() {
-    ensureAudioSync();
-    if (audioCtx.state === "suspended") {
-      try {
-        await audioCtx.resume();
-      } catch (_) {}
-    }
-    if (audioCtx.state === "running") unlockAudioBuffer();
-    if (masterGain) masterGain.gain.value = volumeLevel();
-    return audioCtx;
+    return ensureAudioSync();
   }
 
   function midiToHz(midi) {
@@ -610,7 +592,6 @@
     if (!audioCtx || !masterGain) return;
     if (masterGain) masterGain.gain.value = volumeLevel();
     stopPracticeTone(true);
-    unlockAudioBuffer();
     if (audioCtx.state === "suspended") {
       audioCtx.resume().catch(() => {});
     }
@@ -693,7 +674,6 @@
     if (masterGain) masterGain.gain.value = volumeLevel();
     stopPracticeTone(true);
     stopPlayback(false);
-    unlockAudioBuffer();
     if (audioCtx.state === "suspended") {
       audioCtx.resume().catch(() => {});
     }
@@ -727,7 +707,6 @@
   async function toggleTuner() {
     try {
       ensureAudioSync();
-      unlockAudioBuffer();
     } catch (e) {
       console.error(e);
       return;
@@ -895,7 +874,6 @@
         updateDisplay();
         try {
           ensureAudioSync();
-          unlockAudioBuffer();
         } catch (_) {
           return;
         }
@@ -995,7 +973,6 @@
     stopTuner();
     try {
       ensureAudioSync();
-      unlockAudioBuffer();
     } catch (e) {
       console.error(e);
       return;
@@ -1035,7 +1012,6 @@
     }
     try {
       ensureAudioSync();
-      unlockAudioBuffer();
     } catch (e) {
       console.error(e);
       return;
@@ -1052,7 +1028,6 @@
     updateDisplay();
     try {
       ensureAudioSync();
-      unlockAudioBuffer();
     } catch (_) {
       return;
     }
@@ -1088,7 +1063,7 @@
   els.btnTuner.addEventListener("click", () => toggleTuner());
   els.tempo.addEventListener("input", updateTempoLabel);
   els.volume.addEventListener("input", () => {
-    if (masterGain) masterGain.gain.value = Number(els.volume.value) / 100;
+    audioEngine.setVolume(volumeLevel());
   });
   els.direction.addEventListener("change", () => {
     state.sequence = buildSequence();
@@ -1119,10 +1094,7 @@
       if (audioCtx && audioCtx.state === "suspended") {
         await audioCtx.resume();
       }
-      if (audioCtx && audioCtx.state === "running") {
-        unlockAudioBuffer(true);
-      }
-      if (masterGain) masterGain.gain.value = volumeLevel();
+      audioEngine.setVolume(volumeLevel());
     } catch (_) {}
   }
 
@@ -1235,7 +1207,6 @@
     goChallenge: () => {
       try {
         ensureAudioSync();
-        unlockAudioBuffer();
       } catch (_) {}
       return appFlow.go("challenge");
     },
@@ -1243,7 +1214,6 @@
     playTone: (concertMidi) => {
       try {
         ensureAudioSync();
-        unlockAudioBuffer();
         playPracticeTone(midiToHz(concertMidi), 0.85);
       } catch (_) {}
     },
@@ -1427,7 +1397,6 @@
         if (els.instrument) els.instrument.value = inst.id;
         try {
           ensureAudioSync();
-          unlockAudioBuffer();
         } catch (_) {}
         renderStrip();
         updateDisplay();
@@ -1447,7 +1416,6 @@
     els.btnEnterClassroom.addEventListener("click", () => {
       try {
         ensureAudioSync();
-        unlockAudioBuffer();
       } catch (_) {}
       showLayer("menu");
     });
@@ -1589,6 +1557,7 @@
     toneBeatsForPlanBeats,
     ensureAudioSync,
     ensureAudio,
+    audioEngine,
     scheduleMetronome,
     clearMetronome,
     stripWrittenLabel,

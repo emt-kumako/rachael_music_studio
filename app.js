@@ -192,7 +192,6 @@
   let homeBgmFadeRaf = null;
   let homeBgmExitTimer = null;
   let homeBgmStopTimer = null;
-  let homeBgmRetryTimer = null;
   /** 本次頁面生命週期內：離開首頁後不再自動/點擊觸發 BGM（重新整理才重置） */
   let homeBgmSessionDone = false;
   let homeBgmLoadFailed = false;
@@ -217,10 +216,6 @@
     if (homeBgmStopTimer !== null) {
       clearTimeout(homeBgmStopTimer);
       homeBgmStopTimer = null;
-    }
-    if (homeBgmRetryTimer !== null) {
-      clearTimeout(homeBgmRetryTimer);
-      homeBgmRetryTimer = null;
     }
   }
 
@@ -409,33 +404,33 @@
             return true;
           })
           .catch((e) => {
-            console.warn("home bgm autoplay blocked; will retry on interaction:", e);
+            audioEngine.recordError("homeBgm", e);
+            console.warn("home bgm blocked; will retry on next tap:", e);
             scheduleHomeBgmRetries();
             return false;
           });
       }
       return Promise.resolve(true);
     } catch (e) {
+      audioEngine.recordError("homeBgm", e);
       console.warn("home bgm blocked or failed:", e);
       scheduleHomeBgmRetries();
       return Promise.resolve(false);
     }
   }
 
-  /** 進頁後數秒內多次重試（部分瀏覽器晚一點才允許） */
+  /** 被擋時不用計時器重試（手勢外 play() 在 LINE 等 WebView 必被拒），改由 AudioEngine 在下一次手勢重試 */
   function scheduleHomeBgmRetries() {
     if (homeBgmSessionDone || homeBgmLoadFailed) return;
-    const delays = [200, 500, 1000, 2000, 3500];
-    delays.forEach((ms) => {
-      window.setTimeout(() => {
-        if (homeBgmSessionDone || homeBgmIsPlaying() || state.flowLayer !== "home") return;
-        startHomeBgm();
-      }, ms);
+    audioEngine.retryOnNextGesture("homeBgm", () => {
+      if (homeBgmSessionDone || homeBgmIsPlaying() || state.flowLayer !== "home") return;
+      startHomeBgm();
     });
   }
 
   function markHomeBgmSessionDone() {
     homeBgmSessionDone = true;
+    audioEngine.cancelRetry("homeBgm");
   }
 
   function armHomeBgmUnlock() {

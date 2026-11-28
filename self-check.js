@@ -666,6 +666,10 @@ check(
   check("ScrollPolicy →home 寫入 locked", log.modes[log.modes.length - 1] === "locked");
 })();
 check("練習發聲不 await 後才 tick", /els\.btnPlay\.textContent = "暫停";\s*\/\/[^\n]*\s*tick\(\);/.test(app) || /暫停";\s*\/\/ 必須在使用者手勢[\s\S]*?tick\(\);/.test(app));
+check(
+  "首頁BGM不在手勢外計時重試",
+  /retryOnNextGesture\("homeBgm"/.test(app) && !/delays\s*=\s*\[200/.test(app) && /cancelRetry\("homeBgm"\)/.test(app)
+);
 check("首頁BGM不預建WebAudio", /首頁 BGM 只用 HTMLAudio|勿在此建立 Web Audio/.test(app));
 check("stopPracticeTone不清節拍器", /function stopPracticeTone[\s\S]*?function playPracticeTone/.test(app) && !/function stopPracticeTone[\s\S]*?clearMetronome\(\)[\s\S]*?function playPracticeTone/.test(app));
 check("Tuner 實音 Bb4 Hz", Math.abs(Band.midiToHz(70) - 442 * 2 ** (1 / 12)) < 1e-9);
@@ -831,6 +835,31 @@ async function audioEngineChecks() {
       threw = true;
     }
     check("AudioEngine 未知 cue 不拋錯不發聲", !threw && ctx.startedBuffers.length === n);
+  }
+
+  {
+    const target = fakeTarget();
+    const engine = AudioEngine.create({ createContext: () => fakeContext(), target, getVolume: () => 1 });
+    let attempts = 0;
+    let succeedOn = 2;
+    const attempt = () => {
+      attempts += 1;
+      if (attempts < succeedOn) engine.retryOnNextGesture("homeBgm", attempt);
+    };
+    engine.retryOnNextGesture("homeBgm", attempt);
+    check("AudioEngine 重試不在手勢外執行", attempts === 0);
+    target.fire("pointerdown");
+    check("AudioEngine 下一次手勢執行重試", attempts === 1);
+    target.fire("pointerdown");
+    check("AudioEngine 重試失敗會再等下一次手勢", attempts === 2);
+    target.fire("pointerdown");
+    check("AudioEngine 重試成功後不再執行", attempts === 2);
+
+    let ran = 0;
+    engine.retryOnNextGesture("homeBgm", () => (ran += 1));
+    engine.cancelRetry("homeBgm");
+    target.fire("pointerdown");
+    check("AudioEngine cancelRetry 後不再執行（離開首頁）", ran === 0);
   }
 
   {

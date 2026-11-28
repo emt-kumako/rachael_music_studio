@@ -4,6 +4,7 @@
  * - 每次使用者手勢（pointerdown／touchend／keydown）只要 AudioContext 不是 running 就嘗試解鎖；
  *   第一次失敗、切到背景被暫停，都由下一次手勢補回。
  * - 練習音、節拍器、調音音共用 output()（master gain）。
+ * - 播放失敗（例如首頁 BGM 被擋）以 retryOnNextGesture 排到下一次手勢重試，不在手勢外用計時器重試。
  * - UI 音效（UiSounds kind）預先抓取並在 context 建立後解碼成 buffer；解鎖一次全部可用。
  */
 window.AudioEngine = (function () {
@@ -27,6 +28,8 @@ window.AudioEngine = (function () {
     let contextUnavailable = false;
     /** kind → { bytes: Promise<ArrayBuffer>, buffer: AudioBuffer | null, decoding: boolean } */
     const cues = new Map();
+    /** key → attempt()；只在下一次手勢同步執行一次 */
+    const retries = new Map();
 
     function recordError(where, e) {
       lastError = { where, message: (e && (e.name || e.message)) || String(e), at: Date.now() };
@@ -145,8 +148,26 @@ window.AudioEngine = (function () {
       }
     }
 
+    function retryOnNextGesture(key, attempt) {
+      retries.set(key, attempt);
+    }
+
+    function cancelRetry(key) {
+      retries.delete(key);
+    }
+
     function onGesture() {
       if (!ctx || ctx.state !== "running") unlock();
+      if (!retries.size) return;
+      const due = Array.from(retries.entries());
+      retries.clear();
+      due.forEach(([key, attempt]) => {
+        try {
+          attempt();
+        } catch (e) {
+          recordError("retry:" + key, e);
+        }
+      });
     }
 
     GESTURES.forEach((type) => {
@@ -170,6 +191,8 @@ window.AudioEngine = (function () {
       setVolume,
       preloadCues,
       playCue,
+      retryOnNextGesture,
+      cancelRetry,
       lastError: () => lastError,
       recordError,
     };

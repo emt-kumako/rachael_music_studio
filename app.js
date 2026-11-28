@@ -130,7 +130,17 @@
     },
     target: document,
     getVolume: () => volumeLevel(),
+    cueUrl: (kind) => {
+      const rel = UiSounds && UiSounds.assetPath(kind);
+      return rel ? assetUrl(rel) : null;
+    },
+    fetchBytes: (url) =>
+      fetch(url).then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status} ${url}`);
+        return res.arrayBuffer();
+      }),
   });
+  if (UiSounds) audioEngine.preloadCues(UiSounds.allKinds());
   let practiceOsc = null;
   let practiceGain = null;
   let tunerOsc = null;
@@ -148,24 +158,10 @@
     }
   }
 
-  /** UI 音效：依 UiSounds 對照播放；失敗不擋操作 */
-  const uiSoundPlayers = new Map();
+  /** UI 音效：依 UiSounds 對照，由 AudioEngine 以預解碼 buffer 播放；未就緒則略過、不擋操作 */
   function playUiSound(kind) {
-    if (!UiSounds || !kind) return;
-    const rel = UiSounds.assetPath(kind);
-    if (!rel) return;
-    try {
-      let audio = uiSoundPlayers.get(kind);
-      if (!audio) {
-        audio = new Audio();
-        audio.preload = "auto";
-        uiSoundPlayers.set(kind, audio);
-      }
-      audio.src = assetUrl(rel);
-      audio.currentTime = 0;
-      const p = audio.play();
-      if (p && typeof p.catch === "function") p.catch(() => {});
-    } catch (_) {}
+    if (!kind) return;
+    audioEngine.playCue(kind);
   }
 
   /** 首頁 BGM：進頁即播；0:01.15 起、0:20.00 停（不淡入） */

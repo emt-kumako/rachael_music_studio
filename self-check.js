@@ -188,6 +188,7 @@ check(
 );
 check("挑戰 idle 隱藏 lede", /challengeLede\.hidden = vm\.phase !== \"play\"/.test(app));
 check("app 播放 UI 音效", /function playUiSound/.test(app) && /playUiSound\("choose"\)/.test(app));
+check("UI 音效走 AudioEngine 預解碼", /audioEngine\.playCue\(kind\)/.test(app) && /preloadCues\(UiSounds\.allKinds\(\)\)/.test(app) && !/uiSoundPlayers/.test(app));
 
 (() => {
   let seq = 0;
@@ -719,10 +720,19 @@ function fakeContext(resumePlan = []) {
       return g;
     },
     createBuffer: (ch, len, rate) => ({ ch, len, rate }),
+    startedBuffers: [],
     createBufferSource() {
-      const src = { buffer: null, connect: () => {}, start: () => (ctx.sourcesStarted += 1) };
+      const src = {
+        buffer: null,
+        connect: () => {},
+        start: () => {
+          ctx.sourcesStarted += 1;
+          ctx.startedBuffers.push(src.buffer);
+        },
+      };
       return src;
     },
+    decodeAudioData: (bytes) => Promise.resolve({ decodedFrom: bytes.url }),
   };
   return ctx;
 }
@@ -775,6 +785,52 @@ async function audioEngineChecks() {
     engine.setVolume(0.2);
     check("AudioEngine setVolume 生效", engine.output().gain.value === 0.2);
     check("AudioEngine context() 回傳同一 context", engine.context() === ctx);
+  }
+
+  {
+    const target = fakeTarget();
+    const ctx = fakeContext();
+    const fetched = [];
+    const engine = AudioEngine.create({
+      createContext: () => ctx,
+      target,
+      getVolume: () => 1,
+      cueUrl: (kind) => {
+        const rel = UiSounds.assetPath(kind);
+        return rel ? "https://site/" + rel : null;
+      },
+      fetchBytes: (url) => {
+        fetched.push(url);
+        return Promise.resolve({ url });
+      },
+    });
+    engine.preloadCues(UiSounds.allKinds());
+    let threw = false;
+    try {
+      engine.playCue("choose"); // 尚未解鎖、未解碼
+    } catch (_) {
+      threw = true;
+    }
+    check("AudioEngine cue 未就緒時略過不拋錯", !threw && ctx.startedBuffers.length === 0);
+    check("AudioEngine 預載每種 UI 音效", fetched.length === 6);
+    target.fire("pointerdown");
+    await flush();
+    await flush();
+    const before = ctx.startedBuffers.length;
+    const ok = UiSounds.allKinds().every((kind) => {
+      engine.playCue(kind);
+      const last = ctx.startedBuffers[ctx.startedBuffers.length - 1];
+      return last && last.decodedFrom === "https://site/" + UiSounds.assetPath(kind);
+    });
+    check("AudioEngine playCue 播出對應音效", ok && ctx.startedBuffers.length === before + 6);
+    const n = ctx.startedBuffers.length;
+    threw = false;
+    try {
+      engine.playCue("nope");
+    } catch (_) {
+      threw = true;
+    }
+    check("AudioEngine 未知 cue 不拋錯不發聲", !threw && ctx.startedBuffers.length === n);
   }
 
   {

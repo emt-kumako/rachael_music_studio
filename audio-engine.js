@@ -4,6 +4,7 @@
  * - 每次使用者手勢（pointerdown／touchend／keydown）只要 AudioContext 不是 running 就嘗試解鎖；
  *   第一次失敗、切到背景被暫停，都由下一次手勢補回。
  * - 練習音、節拍器、調音音共用 output()（master gain）。
+ * - UI 音效（UiSounds kind）預先抓取並在 context 建立後解碼成 buffer；解鎖一次全部可用。
  */
 window.AudioEngine = (function () {
   const GESTURES = Object.freeze(["pointerdown", "touchend", "keydown"]);
@@ -13,6 +14,8 @@ window.AudioEngine = (function () {
    *   createContext: () => (AudioContext | null),
    *   target: { addEventListener: Function },
    *   getVolume?: () => number,
+   *   cueUrl?: (kind: string) => (string | null),
+   *   fetchBytes?: (url: string) => Promise<ArrayBuffer>,
    * }} adapters
    */
   function create(adapters) {
@@ -22,6 +25,8 @@ window.AudioEngine = (function () {
     let unlocked = false;
     let lastError = null;
     let contextUnavailable = false;
+    /** kind → { bytes: Promise<ArrayBuffer>, buffer: AudioBuffer | null, decoding: boolean } */
+    const cues = new Map();
 
     function recordError(where, e) {
       lastError = { where, message: (e && (e.name || e.message)) || String(e), at: Date.now() };
@@ -42,7 +47,65 @@ window.AudioEngine = (function () {
       master = ctx.createGain();
       master.gain.value = clampVolume(getVolume());
       master.connect(ctx.destination);
+      cues.forEach((_, kind) => decodeCue(kind));
       return ctx;
+    }
+
+    function decodeWith(bytes) {
+      // Safari 舊版只有 callback 形式
+      return new Promise((resolve, reject) => {
+        const p = ctx.decodeAudioData(bytes, resolve, reject);
+        if (p && typeof p.then === "function") p.then(resolve, reject);
+      });
+    }
+
+    function decodeCue(kind) {
+      const cue = cues.get(kind);
+      if (!cue || cue.buffer || cue.decoding || !ctx) return;
+      cue.decoding = true;
+      cue.bytes
+        .then((bytes) => decodeWith(bytes))
+        .then((buffer) => {
+          cue.buffer = buffer;
+        })
+        .catch((e) => {
+          cue.decoding = false;
+          recordError("cue:" + kind, e);
+        });
+    }
+
+    function preloadCues(kinds) {
+      if (!adapters.cueUrl || !adapters.fetchBytes) return;
+      (kinds || []).forEach((kind) => {
+        if (cues.has(kind)) return;
+        const url = adapters.cueUrl(kind);
+        if (!url) return;
+        let bytes;
+        try {
+          bytes = Promise.resolve(adapters.fetchBytes(url));
+        } catch (e) {
+          bytes = Promise.reject(e);
+        }
+        cues.set(kind, { bytes, buffer: null, decoding: false });
+        if (ctx) decodeCue(kind);
+      });
+    }
+
+    /** UI 音效；buffer 未就緒或未解鎖時略過，不阻擋操作 */
+    function playCue(kind) {
+      const cue = cues.get(kind);
+      if (!cue || !cue.buffer || !ctx) return false;
+      if (ctx.state !== "running") unlock();
+      try {
+        const src = ctx.createBufferSource();
+        src.buffer = cue.buffer;
+        src.connect(ctx.destination);
+        src.start(0);
+        return true;
+      } catch (e) {
+        recordError("cue:" + kind, e);
+        return false;
+      }
     }
 
     function playSilentBuffer() {
@@ -105,6 +168,8 @@ window.AudioEngine = (function () {
       context: () => ensureContext(),
       output: () => (ensureContext() ? master : null),
       setVolume,
+      preloadCues,
+      playCue,
       lastError: () => lastError,
       recordError,
     };

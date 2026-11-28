@@ -143,6 +143,11 @@
       const AC = window.AudioContext || window.webkitAudioContext;
       return AC ? new AC() : null;
     },
+    // 解碼用離線 context：不需點擊即可解碼，第一次點擊就有 UI 音效
+    createDecoder: () => {
+      const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      return OAC ? new OAC(1, 1, 44100) : null;
+    },
     target: document,
     getVolume: () => volumeLevel(),
     navigator: window.navigator,
@@ -401,9 +406,8 @@
         if (!homeBgmWanted || homeBgmSessionDone || state.flowLayer !== "home") return;
         seekHomeBgmStart();
         homeBgmAudio.volume = HOME_BGM.peak;
-        if (homeBgmAudio.paused) {
-          homeBgmAudio.play().catch(() => {});
-        }
+        // 載入回呼不在手勢內：若手勢當下的 play() 沒成功，改排到下一次點擊重試
+        if (homeBgmAudio.paused) scheduleHomeBgmRetries();
       };
       homeBgmAudio.addEventListener("loadedmetadata", onReady, { once: true });
       homeBgmAudio.addEventListener("canplay", onReady, { once: true });

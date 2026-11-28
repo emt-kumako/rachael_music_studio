@@ -4,7 +4,7 @@
  * document 層捲頂，均經 adapters。
  */
 window.Flow = (function () {
-  /** practice／challenge：文件流捲頂，且離場或進場時 halt 練習音 */
+  /** practice／challenge：離場或進場時 halt 練習音 */
   const APP_DOC_LAYERS = Object.freeze(["practice", "challenge"]);
 
   /**
@@ -72,6 +72,9 @@ window.Flow = (function () {
       if (leavingHome) adapters.fadeHomeBgm();
       if (needsPracticeAudioHalt(from, name)) adapters.haltPracticeAudio();
       if (enteringHome) adapters.prepareHomeEnter();
+      // ScrollPolicy 在轉場一開始就套用：先捲頂、切模式，新層不會先停在舊位置再跳
+      if (adapters.setScrollMode) adapters.setScrollMode(scrollModeOf(name));
+      if (needsDocScroll(name)) adapters.scrollDocumentTop();
 
       if (prev && prev !== next) {
         prev.classList.add("is-leaving");
@@ -93,9 +96,7 @@ window.Flow = (function () {
           busy = false;
           adapters.syncState({ layer: name, busy: false });
           adapters.setFlowAttr(name);
-          if (adapters.setScrollMode) adapters.setScrollMode(scrollModeOf(name));
           if (enteringHome) adapters.onEnterHome();
-          if (needsDocScroll(name)) adapters.scrollDocumentTop();
           resolve();
         }, transitionMs);
       });

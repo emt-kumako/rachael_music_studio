@@ -35,6 +35,7 @@ window.AudioEngine = (function () {
   /**
    * @param {{
    *   createContext: () => (AudioContext | null),
+   *   createDecoder?: () => ({ decodeAudioData: Function } | null),
    *   target: { addEventListener: Function },
    *   getVolume?: () => number,
    *   cueUrl?: (kind: string) => (string | null),
@@ -87,20 +88,34 @@ window.AudioEngine = (function () {
       return ctx;
     }
 
-    function decodeWith(bytes) {
+    /** 離線 decoder（OfflineAudioContext）：解碼不需 user activation，可在第一次點擊前備好 buffer */
+    let decoder;
+    function offlineDecoder() {
+      if (decoder !== undefined) return decoder;
+      try {
+        decoder = (adapters.createDecoder && adapters.createDecoder()) || null;
+      } catch (e) {
+        recordError("createDecoder", e);
+        decoder = null;
+      }
+      return decoder;
+    }
+
+    function decodeWith(target, bytes) {
       // Safari 舊版只有 callback 形式
       return new Promise((resolve, reject) => {
-        const p = ctx.decodeAudioData(bytes, resolve, reject);
+        const p = target.decodeAudioData(bytes, resolve, reject);
         if (p && typeof p.then === "function") p.then(resolve, reject);
       });
     }
 
     function decodeCue(kind) {
       const cue = cues.get(kind);
-      if (!cue || cue.buffer || cue.decoding || !ctx) return;
+      const target = offlineDecoder() || ctx;
+      if (!cue || cue.buffer || cue.decoding || !target) return;
       cue.decoding = true;
       cue.bytes
-        .then((bytes) => decodeWith(bytes))
+        .then((bytes) => decodeWith(target, bytes))
         .then((buffer) => {
           cue.buffer = buffer;
         })
@@ -123,7 +138,7 @@ window.AudioEngine = (function () {
           bytes = Promise.reject(e);
         }
         cues.set(kind, { bytes, buffer: null, decoding: false });
-        if (ctx) decodeCue(kind);
+        decodeCue(kind);
       });
     }
 

@@ -188,6 +188,7 @@ check(
 );
 check("挑戰 idle 隱藏 lede", /challengeLede\.hidden = vm\.phase !== \"play\"/.test(app));
 check("app 播放 UI 音效", /function playUiSound/.test(app) && /playUiSound\("choose"\)/.test(app));
+check("UI 音效以離線 context 預先解碼", /createDecoder:/.test(app) && /OfflineAudioContext/.test(app));
 check("UI 音效走 AudioEngine 預解碼", /audioEngine\.playCue\(kind\)/.test(app) && /preloadCues\(UiSounds\.allKinds\(\)\)/.test(app) && !/uiSoundPlayers/.test(app));
 
 (() => {
@@ -402,7 +403,11 @@ check("首頁資產路徑解析", /function assetUrl\(/.test(app) && /assetUrl\(
 check("首頁BGM不在play後load", /勿在 play\(\) 之後再 load\(\)/.test(app) && !(/startHomeBgm\(\)[\s\S]{0,200}homeBgmAudio\.load\(\)/.test(app)));
 check("首頁無開啟音樂按鈕", !/btnHomeMusic/.test(html) && !/開啟音樂/.test(html) && !/home-music-btn/.test(css));
 check("非首頁層為文件流", /\.flow-layer:not\(\[data-layer="home"\]\)\s*\{[^}]*position:\s*relative/.test(css.replace(/\s+/g, " ")) && /\.flow-layer\.app\.is-active/.test(css));
-check("面板不以 100vh 裁切", !/max-height:\s*calc\(100vh/.test(css));
+check("面板不以 100vh／100dvh 設上限", !/\.(menu|pick|basics)-panel\s*\{[^}]*max-height:\s*calc\(100d?vh/.test(css.replace(/\s+/g, " ")));
+check(
+  "CONTEXT Flow 描述 document 層進場捲頂",
+  /document 層[^\n]*scrollDocumentTop|scrollDocumentTop[^\n]*document 層/.test(fs.readFileSync(path.join(root, "CONTEXT.md"), "utf8"))
+);
 check("首頁點擊進入閘門", /id="homeGate"/.test(html) && /點擊進入/.test(html) && /homeGateBlink/.test(css) && /passHomeGate/.test(app));
 check("首頁聲明開頁淡入", /\.home-credit\s*\{[^}]*animation:\s*homeFade/.test(css.replace(/\s+/g, " ")));
 check("首頁聲明字級縮小3px", /\.home-credit\s*\{[^}]*font-size:\s*clamp\(calc\(0\.68rem - 3px\)/.test(css.replace(/\s+/g, " ")));
@@ -678,14 +683,40 @@ check(
   stepScrolled("menu");
   check("Flow basics→menu pause", log.pause === pauseBefore + 1);
 
+  {
+    // 轉場一開始就捲頂＋切捲動模式，不等 420ms 後（避免新層先停在舊位置再跳）
+    const scrollBefore = log.scroll;
+    flow.go("instruments");
+    const scrolledAtStart = log.scroll === scrollBefore + 1;
+    const modeAtStart = log.modes[log.modes.length - 1] === "document";
+    queue.shift()();
+    check("Flow 轉場開始即捲回頂端", scrolledAtStart);
+    check("Flow 轉場開始即寫入捲動模式", modeAtStart);
+    check("Flow 轉場結束不重複捲頂", log.scroll === scrollBefore + 1);
+    stepScrolled("menu");
+  }
+
+  {
+    flow.go("home");
+    const lockedAtStart = log.modes[log.modes.length - 1] === "locked";
+    queue.shift()();
+    check("Flow →home 轉場開始即切 locked", lockedAtStart);
+    stepScrolled("menu");
+  }
+
   check("Flow →home 不 scroll（locked）", !stepScrolled("home"));
-  check("Flow →home enter adapters", log.prepHome === 1 && log.enterHome === 1);
+  check("Flow →home enter adapters（兩次進首頁）", log.prepHome === 2 && log.enterHome === 2);
   check("ScrollPolicy →home 寫入 locked", log.modes[log.modes.length - 1] === "locked");
 })();
 check("練習發聲不 await 後才 tick", /els\.btnPlay\.textContent = "暫停";\s*\/\/[^\n]*\s*tick\(\);/.test(app) || /暫停";\s*\/\/ 必須在使用者手勢[\s\S]*?tick\(\);/.test(app));
 check(
   "首頁BGM不在手勢外計時重試",
   /retryOnNextGesture\("homeBgm"/.test(app) && !/delays\s*=\s*\[200/.test(app) && /cancelRetry\("homeBgm"\)/.test(app)
+);
+check(
+  "首頁BGM載入回呼不在手勢外 play()",
+  /const onReady = \(\) => \{[\s\S]*?\n      \};/.test(app) &&
+    !/\.play\(/.test((app.match(/const onReady = \(\) => \{[\s\S]*?\n      \};/) || [""])[0])
 );
 check("首頁BGM不預建WebAudio", /首頁 BGM 只用 HTMLAudio|勿在此建立 Web Audio/.test(app));
 check("stopPracticeTone不清節拍器", /function stopPracticeTone[\s\S]*?function playPracticeTone/.test(app) && !/function stopPracticeTone[\s\S]*?clearMetronome\(\)[\s\S]*?function playPracticeTone/.test(app));
@@ -855,6 +886,32 @@ async function audioEngineChecks() {
       threw = true;
     }
     check("AudioEngine 未知 cue 不拋錯不發聲", !threw && ctx.startedBuffers.length === n);
+  }
+
+  {
+    // 解碼不需 user activation：以離線 decoder 在第一次點擊前解碼，第一次點擊的同一手勢就能出聲
+    const target = fakeTarget();
+    const ctx = fakeContext();
+    let decoderCreated = 0;
+    const engine = AudioEngine.create({
+      createContext: () => ctx,
+      createDecoder: () => {
+        decoderCreated += 1;
+        return { decodeAudioData: (bytes) => Promise.resolve({ decodedFrom: bytes.url, offline: true }) };
+      },
+      target,
+      getVolume: () => 1,
+      cueUrl: (kind) => "https://site/" + kind,
+      fetchBytes: (url) => Promise.resolve({ url }),
+    });
+    engine.preloadCues(["choose"]);
+    await flush();
+    await flush();
+    check("AudioEngine 點擊前以離線 decoder 解碼", decoderCreated === 1 && ctx.resumeCalls === 0);
+    target.fire("pointerdown", { pointerType: "mouse" });
+    const played = engine.playCue("choose");
+    const last = ctx.startedBuffers[ctx.startedBuffers.length - 1];
+    check("AudioEngine 第一次點擊同一手勢即播 UI 音效", played === true && last && last.offline === true);
   }
 
   {

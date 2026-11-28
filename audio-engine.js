@@ -5,10 +5,23 @@
  *   第一次失敗、切到背景被暫停，都由下一次手勢補回。
  * - 練習音、節拍器、調音音共用 output()（master gain）。
  * - 播放失敗（例如首頁 BGM 被擋）以 retryOnNextGesture 排到下一次手勢重試，不在手勢外用計時器重試。
+ * - iOS：navigator.audioSession 設為 playback，靜音開關開著仍有 Web Audio 聲音。
+ * - diagnostics() 供 ?debug=1 面板讀取。
  * - UI 音效（UiSounds kind）預先抓取並在 context 建立後解碼成 buffer；解鎖一次全部可用。
  */
 window.AudioEngine = (function () {
   const GESTURES = Object.freeze(["pointerdown", "touchend", "keydown"]);
+
+  /** 由 UA 判斷瀏覽器（LINE 內建／Chrome／Safari／其他）與平台 */
+  function detectBrowser(ua) {
+    const s = String(ua || "");
+    const platform = /Android/i.test(s) ? "Android" : /iPhone|iPad|iPod/i.test(s) ? "iOS" : "Other";
+    let browser = "Other";
+    if (/\bLine\//i.test(s)) browser = "LINE";
+    else if (/CriOS\/|Chrome\//.test(s) && !/Edg(A|iOS)?\//.test(s)) browser = "Chrome";
+    else if (/Safari\//.test(s) && /Version\//.test(s)) browser = "Safari";
+    return { browser, platform };
+  }
 
   /**
    * @param {{
@@ -17,6 +30,8 @@ window.AudioEngine = (function () {
    *   getVolume?: () => number,
    *   cueUrl?: (kind: string) => (string | null),
    *   fetchBytes?: (url: string) => Promise<ArrayBuffer>,
+   *   navigator?: { userAgent?: string, audioSession?: { type: string } },
+   *   bgm?: () => ({ paused: boolean, currentTime: number, readyState: number, error: any } | null),
    * }} adapters
    */
   function create(adapters) {
@@ -30,6 +45,15 @@ window.AudioEngine = (function () {
     const cues = new Map();
     /** key → attempt()；只在下一次手勢同步執行一次 */
     const retries = new Map();
+    const nav = adapters.navigator || {};
+    const env = detectBrowser(nav.userAgent);
+
+    // iOS 16.4+：預設 ambient 類別會被靜音開關靜音；playback 不受影響
+    try {
+      if (nav.audioSession && "type" in nav.audioSession) nav.audioSession.type = "playback";
+    } catch (e) {
+      recordError("audioSession", e);
+    }
 
     function recordError(where, e) {
       lastError = { where, message: (e && (e.name || e.message)) || String(e), at: Date.now() };
@@ -183,7 +207,29 @@ window.AudioEngine = (function () {
       if (master) master.gain.value = clampVolume(v);
     }
 
+    function bgmState() {
+      const el = adapters.bgm ? adapters.bgm() : null;
+      if (!el) return "none";
+      if (el.error) return `error(${el.error.code || "?"})`;
+      const t = Number(el.currentTime || 0).toFixed(1);
+      return `${el.paused ? "paused" : "playing"} @${t}s ready=${el.readyState}`;
+    }
+
+    function diagnostics() {
+      return {
+        browser: env.browser,
+        platform: env.platform,
+        contextState: ctx ? ctx.state : contextUnavailable ? "unavailable" : "none",
+        unlocked: unlocked && !!ctx && ctx.state === "running",
+        audioSession: nav.audioSession ? nav.audioSession.type : "n/a",
+        cuesReady: Array.from(cues.values()).filter((c) => c.buffer).length + "/" + cues.size,
+        lastError,
+        bgmState: bgmState(),
+      };
+    }
+
     return {
+      diagnostics,
       unlock,
       isUnlocked: () => unlocked && !!ctx && ctx.state === "running",
       context: () => ensureContext(),
@@ -198,5 +244,5 @@ window.AudioEngine = (function () {
     };
   }
 
-  return { create, GESTURES };
+  return { create, detectBrowser, GESTURES };
 })();

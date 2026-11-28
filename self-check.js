@@ -535,6 +535,7 @@ check("頁面語言 zh-Hant", /lang="zh-Hant"/.test(html));
 check("節拍器強弱拍頻率", /accent \? 1600 : 900/.test(app) || /1600/.test(app) && /900/.test(app));
 check("音訊手勢同步解鎖", /function ensureAudioSync/.test(app) && /ensureAudioSync\(\)/.test(app));
 check("app 音訊委派 AudioEngine", /AudioEngineMod\.create\(/.test(app) && /audioEngine\.unlock\(\)/.test(app) && !/new AC\(\)[\s\S]*createGain\(\)[\s\S]*masterGain\.connect/.test(app));
+check("?debug=1 診斷面板", /get\("debug"\) === "1"/.test(app) && /audioEngine\.diagnostics\(\)/.test(app) && /\.audio-debug\s*\{/.test(css));
 check("index 先載 audio-engine 再載 app", /audio-engine\.js[\s\S]*app\.js/.test(html));
 check("速度晶片含中英同字體", /tempo-chip-name/.test(app) && /tempo-chip-name/.test(css));
 check("速度手機上3下2置中", /\.tempo-chip:nth-child\(4\)/.test(css) && /grid-column:\s*2\s*\/\s*4/.test(css.replace(/\s+/g, " ")) && /\.tempo-chip:nth-child\(5\)/.test(css));
@@ -860,6 +861,69 @@ async function audioEngineChecks() {
     engine.cancelRetry("homeBgm");
     target.fire("pointerdown");
     check("AudioEngine cancelRetry 後不再執行（離開首頁）", ran === 0);
+  }
+
+  {
+    const UA = {
+      lineAndroid:
+        "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36 Line/14.0.0",
+      chromeAndroid:
+        "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+      safariIos:
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1",
+      lineIos:
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari Line/14.0.0",
+      chromeIos:
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/120.0.0.0 Mobile/15E148 Safari/604.1",
+    };
+    const d = AudioEngine.detectBrowser;
+    check(
+      "AudioEngine 辨識瀏覽器",
+      typeof d === "function" &&
+        d(UA.lineAndroid).browser === "LINE" &&
+        d(UA.lineAndroid).platform === "Android" &&
+        d(UA.chromeAndroid).browser === "Chrome" &&
+        d(UA.safariIos).browser === "Safari" &&
+        d(UA.safariIos).platform === "iOS" &&
+        d(UA.lineIos).browser === "LINE" &&
+        d(UA.chromeIos).browser === "Chrome"
+    );
+
+    const nav = { userAgent: UA.lineAndroid, audioSession: { type: "auto" } };
+    const target = fakeTarget();
+    const ctx = fakeContext(["fail", "ok"]);
+    const bgm = { paused: true, currentTime: 0, readyState: 4, error: null };
+    const engine = AudioEngine.create({
+      createContext: () => ctx,
+      target,
+      getVolume: () => 1,
+      navigator: nav,
+      bgm: () => bgm,
+    });
+    check("AudioEngine iOS audioSession 設為 playback", nav.audioSession.type === "playback");
+    const d0 = engine.diagnostics();
+    check(
+      "AudioEngine diagnostics 欄位",
+      d0.browser === "LINE" && d0.platform === "Android" && d0.contextState === "none" && d0.unlocked === false && d0.lastError === null
+    );
+    target.fire("pointerdown");
+    await flush();
+    const d1 = engine.diagnostics();
+    check("AudioEngine diagnostics 記錄解鎖失敗", d1.contextState === "suspended" && d1.lastError && /resume/.test(d1.lastError.where));
+    target.fire("pointerdown");
+    await flush();
+    bgm.paused = false;
+    bgm.currentTime = 3.2;
+    const d2 = engine.diagnostics();
+    check("AudioEngine diagnostics 反映 running 與 BGM", d2.contextState === "running" && d2.unlocked === true && /playing/.test(d2.bgmState));
+
+    let threw = false;
+    try {
+      AudioEngine.create({ createContext: () => ctx, target: fakeTarget(), navigator: { userAgent: "x" } }).diagnostics();
+    } catch (_) {
+      threw = true;
+    }
+    check("AudioEngine 無 audioSession／bgm 時不拋錯", !threw);
   }
 
   {

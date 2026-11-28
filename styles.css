@@ -2378,3 +2378,21 @@ select {
     transition: none;
   }
 }
+
+/* ?debug=1 聲音診斷面板 */
+.audio-debug {
+  position: fixed;
+  right: max(0.5rem, env(safe-area-inset-right, 0px));
+  bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+  z-index: 9999;
+  max-width: min(22rem, calc(100% - 1rem));
+  margin: 0;
+  padding: 0.5rem 0.65rem;
+  border-radius: 0.5rem;
+  background: rgba(20, 12, 8, 0.82);
+  color: #f6ede2;
+  font: 11px/1.45 ui-monospace, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-all;
+  pointer-events: none;
+}

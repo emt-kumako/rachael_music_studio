@@ -130,6 +130,8 @@
     },
     target: document,
     getVolume: () => volumeLevel(),
+    navigator: window.navigator,
+    bgm: () => homeBgmAudio,
     cueUrl: (kind) => {
       const rel = UiSounds && UiSounds.assetPath(kind);
       return rel ? assetUrl(rel) : null;
@@ -1530,6 +1532,34 @@
       passHomeGate();
     });
   }
+
+  /** ?debug=1：聲音診斷面板（實機回報用，一般網址不顯示） */
+  function mountAudioDebugPanel() {
+    let enabled = false;
+    try {
+      enabled = new URLSearchParams(location.search).get("debug") === "1";
+    } catch (_) {}
+    if (!enabled) return;
+    const panel = document.createElement("pre");
+    panel.className = "audio-debug";
+    panel.setAttribute("aria-hidden", "true");
+    document.body.appendChild(panel);
+    const render = () => {
+      const d = audioEngine.diagnostics();
+      const err = d.lastError ? `${d.lastError.where}: ${d.lastError.message}` : "—";
+      panel.textContent = [
+        `瀏覽器 ${d.browser} / ${d.platform}`,
+        `AudioContext ${d.contextState}${d.unlocked ? " ✓" : ""}`,
+        `audioSession ${d.audioSession}`,
+        `UI 音效 ${d.cuesReady}`,
+        `BGM ${d.bgmState}`,
+        `錯誤 ${err}`,
+      ].join("\n");
+    };
+    render();
+    window.setInterval(render, 500);
+  }
+  mountAudioDebugPanel();
 
   window.BandPracticeApp = {
     state,

@@ -15,6 +15,9 @@
     console.error("audio-engine.js missing; reload the page");
     return;
   }
+  try {
+    sessionStorage.removeItem("staleIndexReload");
+  } catch (_) {}
   const Band = window.BandInstruments;
   const Timing = window.PracticeTiming;
   const Challenge = window.FingeringChallenge;
@@ -535,7 +538,7 @@
     if (!audioCtx || !masterGain || beats < 1) return;
     if (masterGain) masterGain.gain.value = volumeLevel();
     if (audioCtx.state === "suspended") {
-      audioCtx.resume().catch(() => {});
+      audioEngine.unlock();
     }
     const now = audioCtx.currentTime;
     const origin = ((startBarBeat % 4) + 4) % 4;
@@ -598,7 +601,7 @@
     if (masterGain) masterGain.gain.value = volumeLevel();
     stopPracticeTone(true);
     if (audioCtx.state === "suspended") {
-      audioCtx.resume().catch(() => {});
+      audioEngine.unlock();
     }
     const now = audioCtx.currentTime;
     const osc = audioCtx.createOscillator();
@@ -680,7 +683,7 @@
     stopPracticeTone(true);
     stopPlayback(false);
     if (audioCtx.state === "suspended") {
-      audioCtx.resume().catch(() => {});
+      audioEngine.unlock();
     }
     const inst = currentInstrument();
     const writtenMidi = tunerWrittenMidi();
@@ -1093,14 +1096,11 @@
   });
   let pausedByVisibility = false;
 
+  /** 回前景：只在已有 context 時嘗試恢復（不在手勢前建立）；失敗則由下一次手勢補回 */
   async function resumeAudioAfterForeground() {
-    try {
-      ensureAudioSync();
-      if (audioCtx && audioCtx.state === "suspended") {
-        await audioCtx.resume();
-      }
-      audioEngine.setVolume(volumeLevel());
-    } catch (_) {}
+    if (!audioCtx) return;
+    await audioEngine.unlock();
+    audioEngine.setVolume(volumeLevel());
   }
 
   document.addEventListener("visibilitychange", () => {

@@ -541,6 +541,9 @@ check("節拍器強弱拍頻率", /accent \? 1600 : 900/.test(app) || /1600/.tes
 check("音訊手勢同步解鎖", /function ensureAudioSync/.test(app) && /ensureAudioSync\(\)/.test(app));
 check("app 音訊委派 AudioEngine", /AudioEngineMod\.create\(/.test(app) && /audioEngine\.unlock\(\)/.test(app) && !/new AC\(\)[\s\S]*createGain\(\)[\s\S]*masterGain\.connect/.test(app));
 check("?debug=1 診斷面板", /get\("debug"\) === "1"/.test(app) && /audioEngine\.diagnostics\(\)/.test(app) && /\.audio-debug\s*\{/.test(css));
+check("app 不直接 resume AudioContext（統一經 AudioEngine）", !/audioCtx\.resume\(/.test(app));
+check("回前景不在手勢前建立 AudioContext", /function resumeAudioAfterForeground\(\)\s*\{\s*if \(!audioCtx\) return;/.test(app));
+check("正常載入後清除舊快取重新整理旗標", /sessionStorage\.removeItem\("staleIndexReload"\)/.test(app));
 check("舊快取 index 缺 AudioEngine 時重新整理一次", /if \(!window\.AudioEngine\)[\s\S]{0,200}location\.reload\(\)/.test(app));
 check("index 先載 audio-engine 再載 app", /audio-engine\.js[\s\S]*app\.js/.test(html));
 check("速度晶片含中英同字體", /tempo-chip-name/.test(app) && /tempo-chip-name/.test(css));
@@ -643,34 +646,40 @@ check(
     finish();
   }
 
-  step("menu");
-  check("Flow home→menu fade", log.fade === 1 && log.halt === 0 && log.scroll === 0);
+  /** 執行一步並回傳這一步是否捲回頂端 */
+  function stepScrolled(name) {
+    const before = log.scroll;
+    step(name);
+    return log.scroll === before + 1;
+  }
+
+  check("Flow home→menu 捲回頂端（document 層）", stepScrolled("menu"));
+  check("Flow home→menu fade", log.fade === 1 && log.halt === 0);
   check("Flow setFlowAttr menu", log.attrs[log.attrs.length - 1] === "menu");
   check("ScrollPolicy →menu 寫入 document", log.modes[log.modes.length - 1] === "document");
-  step("instruments");
+  check("Flow →instruments 捲回頂端", stepScrolled("instruments"));
   check("ScrollPolicy →instruments 寫入 document", log.modes[log.modes.length - 1] === "document");
-  step("menu");
+  stepScrolled("menu");
 
-  step("practice");
-  check("Flow →practice halt+scroll", log.halt === 1 && log.scroll === 1);
+  check("Flow →practice 捲回頂端", stepScrolled("practice"));
+  check("Flow →practice halt", log.halt === 1);
 
-  step("menu");
+  stepScrolled("menu");
   check("Flow practice→menu halt", log.halt === 2);
 
-  step("challenge");
-  check("Flow →challenge halt+scroll", log.halt === 3 && log.scroll === 2);
+  check("Flow →challenge 捲回頂端", stepScrolled("challenge"));
+  check("Flow →challenge halt", log.halt === 3);
 
-  step("menu");
-  check("Flow challenge→menu halt", log.halt === 4 && log.scroll === 2);
+  stepScrolled("menu");
+  check("Flow challenge→menu halt", log.halt === 4);
 
-  step("basics");
+  check("Flow →basics 捲回頂端", stepScrolled("basics"));
   const pauseBefore = log.pause;
-  step("menu");
+  stepScrolled("menu");
   check("Flow basics→menu pause", log.pause === pauseBefore + 1);
 
-  step("home");
+  check("Flow →home 不 scroll（locked）", !stepScrolled("home"));
   check("Flow →home enter adapters", log.prepHome === 1 && log.enterHome === 1);
-  check("Flow →home 不 scroll", log.scroll === 2);
   check("ScrollPolicy →home 寫入 locked", log.modes[log.modes.length - 1] === "locked");
 })();
 check("練習發聲不 await 後才 tick", /els\.btnPlay\.textContent = "暫停";\s*\/\/[^\n]*\s*tick\(\);/.test(app) || /暫停";\s*\/\/ 必須在使用者手勢[\s\S]*?tick\(\);/.test(app));
@@ -703,7 +712,7 @@ function fakeTarget() {
     addEventListener: (type, fn) => {
       (handlers[type] = handlers[type] || []).push(fn);
     },
-    fire: (type, ev = {}) => (handlers[type] || []).forEach((fn) => fn(ev)),
+    fire: (type, ev = {}) => (handlers[type] || []).forEach((fn) => fn({ type, ...ev })),
   };
 }
 
@@ -797,6 +806,9 @@ async function audioEngineChecks() {
     engine.setVolume(0.2);
     check("AudioEngine setVolume 生效", engine.output().gain.value === 0.2);
     check("AudioEngine context() 回傳同一 context", engine.context() === ctx);
+    ctx.state = "suspended";
+    const result = await engine.unlock();
+    check("AudioEngine unlock 回傳是否已 running", result === true && ctx.state === "running");
   }
 
   {
@@ -856,17 +868,24 @@ async function audioEngineChecks() {
     };
     engine.retryOnNextGesture("homeBgm", attempt);
     check("AudioEngine 重試不在手勢外執行", attempts === 0);
-    target.fire("pointerdown");
-    check("AudioEngine 下一次手勢執行重試", attempts === 1);
-    target.fire("pointerdown");
+    target.fire("pointerdown", { pointerType: "touch" });
+    check("AudioEngine 觸控 pointerdown 不算 user activation，不重試", attempts === 0);
+    target.fire("touchend");
+    check("AudioEngine touchend 執行重試", attempts === 1);
+    target.fire("pointerup", { pointerType: "touch" });
     check("AudioEngine 重試失敗會再等下一次手勢", attempts === 2);
-    target.fire("pointerdown");
+    target.fire("click");
     check("AudioEngine 重試成功後不再執行", attempts === 2);
+
+    let mouseRan = 0;
+    engine.retryOnNextGesture("homeBgm", () => (mouseRan += 1));
+    target.fire("pointerdown", { pointerType: "mouse" });
+    check("AudioEngine 滑鼠 pointerdown 可執行重試", mouseRan === 1);
 
     let ran = 0;
     engine.retryOnNextGesture("homeBgm", () => (ran += 1));
     engine.cancelRetry("homeBgm");
-    target.fire("pointerdown");
+    target.fire("touchend");
     check("AudioEngine cancelRetry 後不再執行（離開首頁）", ran === 0);
   }
 

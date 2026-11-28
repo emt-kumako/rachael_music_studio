@@ -1,7 +1,7 @@
 /**
  * Flow — 導覽轉場＋離場／進場政策（含 ScrollPolicy）
  * 唯一入口 go(name)；停練習音、首頁 BGM／入場、basics 暫停、
- * practice／challenge 文件流捲頂，均經 adapters。
+ * document 層捲頂，均經 adapters。
  */
 window.Flow = (function () {
   /** practice／challenge：文件流捲頂，且離場或進場時 halt 練習音 */
@@ -45,8 +45,9 @@ window.Flow = (function () {
       return APP_DOC_LAYERS.includes(from) || APP_DOC_LAYERS.includes(to);
     }
 
+    /** document 層進場一律捲回頂端（避免沿用前一層的捲動位置） */
     function needsDocScroll(to) {
-      return APP_DOC_LAYERS.includes(to);
+      return scrollModeOf(to) === "document";
     }
 
     /**

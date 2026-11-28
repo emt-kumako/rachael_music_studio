@@ -1,7 +1,7 @@
 /**
  * AudioEngine — 聲音解鎖與輸出的單一入口（不含 DOM 查詢）
  *
- * - 每次使用者手勢（pointerdown／touchend／keydown）只要 AudioContext 不是 running 就嘗試解鎖；
+ * - 每次使用者手勢（pointerdown／pointerup／touchend／click／keydown）只要 AudioContext 不是 running 就嘗試解鎖；
  *   第一次失敗、切到背景被暫停，都由下一次手勢補回。
  * - 練習音、節拍器、調音音共用 output()（master gain）。
  * - 播放失敗（例如首頁 BGM 被擋）以 retryOnNextGesture 排到下一次手勢重試，不在手勢外用計時器重試。
@@ -10,7 +10,16 @@
  * - UI 音效（UiSounds kind）預先抓取並在 context 建立後解碼成 buffer；解鎖一次全部可用。
  */
 window.AudioEngine = (function () {
-  const GESTURES = Object.freeze(["pointerdown", "touchend", "keydown"]);
+  /**
+   * 解鎖在所有手勢事件都試；但觸控的 pointerdown 不算 user activation（Chromium／WebView），
+   * 被擋的 <audio> 重試只在 activation 事件（touchend／pointerup／click／keydown、滑鼠 pointerdown）執行。
+   */
+  const GESTURES = Object.freeze(["pointerdown", "pointerup", "touchend", "click", "keydown"]);
+
+  function isActivation(ev) {
+    if (!ev || ev.type !== "pointerdown") return true;
+    return ev.pointerType === "mouse";
+  }
 
   /** 由 UA 判斷瀏覽器（LINE 內建／Chrome／Safari／其他）與平台 */
   function detectBrowser(ua) {
@@ -146,12 +155,15 @@ window.AudioEngine = (function () {
       }
     }
 
-    /** 必須在使用者手勢的同步階段呼叫 */
+    /**
+     * 必須在使用者手勢的同步階段呼叫。
+     * @returns {Promise<boolean>} 這次嘗試後 context 是否為 running
+     */
     function unlock() {
-      if (!ensureContext()) return;
+      if (!ensureContext()) return Promise.resolve(false);
       if (ctx.state === "running") {
         unlocked = true;
-        return;
+        return Promise.resolve(true);
       }
       unlocked = false;
       let p;
@@ -162,14 +174,16 @@ window.AudioEngine = (function () {
       }
       // 靜音 buffer 也要在手勢同步階段送出（iOS 舊版靠它解鎖）
       playSilentBuffer();
-      if (p && typeof p.then === "function") {
-        p.then(
-          () => {
-            unlocked = ctx.state === "running";
-          },
-          (e) => recordError("resume", e)
-        );
-      }
+      return Promise.resolve(p).then(
+        () => {
+          unlocked = ctx.state === "running";
+          return unlocked;
+        },
+        (e) => {
+          recordError("resume", e);
+          return false;
+        }
+      );
     }
 
     function retryOnNextGesture(key, attempt) {
@@ -180,9 +194,9 @@ window.AudioEngine = (function () {
       retries.delete(key);
     }
 
-    function onGesture() {
+    function onGesture(ev) {
       if (!ctx || ctx.state !== "running") unlock();
-      if (!retries.size) return;
+      if (!retries.size || !isActivation(ev)) return;
       const due = Array.from(retries.entries());
       retries.clear();
       due.forEach(([key, attempt]) => {

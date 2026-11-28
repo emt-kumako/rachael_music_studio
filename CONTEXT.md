@@ -36,10 +36,10 @@ UI 按鈕回饋音的對照 module：將音效種類（choose／back／startGame
 
 聲音解鎖與輸出的單一入口：`AudioEngine.create(adapters)`（注入 AudioContext 建構、事件目標、音量、UI 音效 URL／抓取、navigator、首頁 BGM 元素）。不含 DOM 查詢。
 
-- 解鎖：每次使用者手勢（pointerdown／touchend／keydown）只要 AudioContext 不是 `running` 就 `resume()`＋播靜音 buffer；首次失敗或切背景被暫停，都由下一次手勢補回。
+- 解鎖：每次使用者手勢（pointerdown／pointerup／touchend／click／keydown）只要 AudioContext 不是 `running` 就 `resume()`＋播靜音 buffer；首次失敗或切背景被暫停，都由下一次手勢補回。`unlock()` 回傳 Promise<boolean>（是否 running）。app 不直接呼叫 `resume()`；回前景只在已有 context 時嘗試，不在手勢前建立 context。
 - 輸出：練習音、節拍器、調音音、指法挑戰題音共用 `output()`（master gain），`setVolume` 對應音量滑桿。
 - UI 音效：`preloadCues` 預抓、context 建立後解碼；`playCue(kind)` 播 buffer，未就緒則略過。
-- 重試：`retryOnNextGesture(key, attempt)` 把被擋的播放（首頁 BGM）排到下一次手勢同步執行；`cancelRetry` 於離開首頁時取消。不在手勢外用計時器重試。
+- 重試：`retryOnNextGesture(key, attempt)` 把被擋的播放（首頁 BGM）排到下一次 user activation 手勢同步執行（觸控 pointerdown 不算 activation，改在 touchend／pointerup／click）；`cancelRetry` 於離開首頁時取消。不在手勢外用計時器重試。
 - iOS：`navigator.audioSession.type = "playback"`，靜音開關不影響 Web Audio。
 - 診斷：`diagnostics()` 回傳瀏覽器／平台（LINE／Chrome／Safari）、context 狀態、解鎖、audioSession、UI 音效就緒數、BGM 狀態、最近錯誤；網址帶 `?debug=1` 時於角落顯示。
 

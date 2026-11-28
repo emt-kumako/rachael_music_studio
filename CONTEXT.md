@@ -18,7 +18,11 @@
 
 ## Flow
 
-導覽 module：`Flow.create(adapters)` 提供唯一入口 `go(name)`。負責層轉場（active／leaving／hidden）、`body[data-flow]`（ScrollPolicy：鎖定層 vs practice／challenge 文件流）、離開或進入 practice／challenge 時 halt 練習音、離開 home 淡出 BGM、進入 home 的空白淡入、離開 basics 暫停影片。進 practice／challenge 後 `scrollDocumentTop`。不含音訊實作本身（經 adapters）。
+導覽 module：`Flow.create(adapters)` 提供唯一入口 `go(name)`。負責層轉場（active／leaving／hidden）、`body[data-flow]`、ScrollPolicy（經 `setScrollMode` 寫入 `html[data-scroll]`）、離開或進入 practice／challenge 時 halt 練習音、離開 home 淡出 BGM、進入 home 的空白淡入、離開 basics 暫停影片。進 practice／challenge 後 `scrollDocumentTop`。不含音訊實作本身（經 adapters）。
+
+## ScrollPolicy
+
+每一層的捲動模式，`Flow.scrollModeOf(name)`：`home` 為 `locked`（單視窗、不捲動）；其餘所有層為 `document`（整頁文件流，內容超出就自然捲動）。`document` 模式只讓 viewport（html）捲，body 不可成為捲動容器，也不做層內 nested scroll。面板不以 `100vh` 設上限或裁切。防雙擊放大只靠 CSS `touch-action: manipulation`，不在 JS 攔截觸控。
 
 ## FingeringCharts
 
@@ -26,4 +30,17 @@
 
 ## UiSounds
 
-UI 按鈕回饋音的對照 module：將音效種類（choose／back／startGame／correct／wrong／finish）對應到站內資產路徑。不含 DOM、不負責實際播放。
+UI 按鈕回饋音的對照 module：將音效種類（choose／back／startGame／correct／wrong／finish）對應到站內資產路徑。不含 DOM、不負責實際播放（播放由 AudioEngine 的 `playCue`）。
+
+## AudioEngine
+
+聲音解鎖與輸出的單一入口：`AudioEngine.create(adapters)`（注入 AudioContext 建構、事件目標、音量、UI 音效 URL／抓取、navigator、首頁 BGM 元素）。不含 DOM 查詢。
+
+- 解鎖：每次使用者手勢（pointerdown／touchend／keydown）只要 AudioContext 不是 `running` 就 `resume()`＋播靜音 buffer；首次失敗或切背景被暫停，都由下一次手勢補回。
+- 輸出：練習音、節拍器、調音音、指法挑戰題音共用 `output()`（master gain），`setVolume` 對應音量滑桿。
+- UI 音效：`preloadCues` 預抓、context 建立後解碼；`playCue(kind)` 播 buffer，未就緒則略過。
+- 重試：`retryOnNextGesture(key, attempt)` 把被擋的播放（首頁 BGM）排到下一次手勢同步執行；`cancelRetry` 於離開首頁時取消。不在手勢外用計時器重試。
+- iOS：`navigator.audioSession.type = "playback"`，靜音開關不影響 Web Audio。
+- 診斷：`diagnostics()` 回傳瀏覽器／平台（LINE／Chrome／Safari）、context 狀態、解鎖、audioSession、UI 音效就緒數、BGM 狀態、最近錯誤；網址帶 `?debug=1` 時於角落顯示。
+
+首頁 BGM 仍以 `<audio>` 播放（較長、起訖時間控制），不改 Web Audio。

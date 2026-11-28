@@ -412,6 +412,11 @@ check("禁手機縮放（僅 meta＋touch-action）", /user-scalable=no/.test(ht
 check("不在 JS 攔截觸控手勢", !/gesturestart/.test(app) && !/addEventListener\(\s*"touch(move|end)"/.test(app));
 check("單一米色背景", /background:\s*#f0e2d0/.test(css) && !/home-bg\.png/.test(css) && !/radial-gradient/.test(css.match(/\.atmosphere\s*\{[^}]*\}/)?.[0] || ""));
 check("樣式快取版本", /styles\.css\?v=/.test(html));
+check("所有 script 與 CSS 同一快取版本", (() => {
+  const refs = [...html.matchAll(/(?:src|href)="((?:[\w-]+)\.(?:js|css))(\?v=([\w-]+))?"/g)];
+  const versions = new Set(refs.map((m) => m[3]));
+  return refs.length >= 10 && !versions.has(undefined) && versions.size === 1;
+})());
 check("導覽上下一行間距", /\.flow-back\s*\{[^}]*margin-top:\s*1em/.test(css.replace(/\s+/g, " ")) && /\.flow-back\s*\{[^}]*margin-bottom:\s*1em/.test(css.replace(/\s+/g, " ")) && /\.basics-nav\s*\{[^}]*margin-top:\s*1em/.test(css.replace(/\s+/g, " ")) && /\.basics-nav\s*\{[^}]*margin-bottom:\s*1em/.test(css.replace(/\s+/g, " ")));
 check("CTA玫瑰金按鈕", /--cta-hi:\s*#e6b896/.test(css) && /\.menu-action\s*\{[^}]*var\(--cta-hi\)/.test(css.replace(/\s+/g, " ")) && /\.btn\.primary\s*\{[^}]*var\(--cta-hi\)/.test(css.replace(/\s+/g, " ")));
 check("每音拍數三欄均分", /beats-segmented/.test(html) && /grid-template-columns:\s*1fr 1fr 1fr/.test(css));
@@ -536,6 +541,7 @@ check("節拍器強弱拍頻率", /accent \? 1600 : 900/.test(app) || /1600/.tes
 check("音訊手勢同步解鎖", /function ensureAudioSync/.test(app) && /ensureAudioSync\(\)/.test(app));
 check("app 音訊委派 AudioEngine", /AudioEngineMod\.create\(/.test(app) && /audioEngine\.unlock\(\)/.test(app) && !/new AC\(\)[\s\S]*createGain\(\)[\s\S]*masterGain\.connect/.test(app));
 check("?debug=1 診斷面板", /get\("debug"\) === "1"/.test(app) && /audioEngine\.diagnostics\(\)/.test(app) && /\.audio-debug\s*\{/.test(css));
+check("舊快取 index 缺 AudioEngine 時重新整理一次", /if \(!window\.AudioEngine\)[\s\S]{0,200}location\.reload\(\)/.test(app));
 check("index 先載 audio-engine 再載 app", /audio-engine\.js[\s\S]*app\.js/.test(html));
 check("速度晶片含中英同字體", /tempo-chip-name/.test(app) && /tempo-chip-name/.test(css));
 check("速度手機上3下2置中", /\.tempo-chip:nth-child\(4\)/.test(css) && /grid-column:\s*2\s*\/\s*4/.test(css.replace(/\s+/g, " ")) && /\.tempo-chip:nth-child\(5\)/.test(css));
@@ -564,6 +570,7 @@ check(
 );
 check("index 載入 flow.js", /flow\.js/.test(html));
 check("CONTEXT 有 Flow", /## Flow/.test(fs.readFileSync(path.join(root, "CONTEXT.md"), "utf8")));
+check("CONTEXT 有 AudioEngine 與 ScrollPolicy", /## AudioEngine/.test(fs.readFileSync(path.join(root, "CONTEXT.md"), "utf8")) && /## ScrollPolicy/.test(fs.readFileSync(path.join(root, "CONTEXT.md"), "utf8")));
 check("app 使用 Flow.go", /appFlow\.go|showLayer\(/.test(app) && /AppFlow\.create/.test(app));
 check(
   "導覽按鈕不再自停練習音",

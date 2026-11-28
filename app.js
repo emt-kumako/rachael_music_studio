@@ -3,6 +3,18 @@
  * 各樂器：Tuner 固定實音 B♭4 · A4=442 · 拍號 4/4 · 音值可選 1/2/4 拍
  */
 (function () {
+  // 舊版 index.html 仍在快取、卻抓到新版 app.js 時，audio-engine.js 不存在：重新整理一次取得新 index
+  if (!window.AudioEngine) {
+    try {
+      if (!sessionStorage.getItem("staleIndexReload")) {
+        sessionStorage.setItem("staleIndexReload", "1");
+        location.reload();
+        return;
+      }
+    } catch (_) {}
+    console.error("audio-engine.js missing; reload the page");
+    return;
+  }
   const Band = window.BandInstruments;
   const Timing = window.PracticeTiming;
   const Challenge = window.FingeringChallenge;
